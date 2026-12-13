@@ -13,3 +13,5 @@ contactRoutes.get("/care", contacts.listCare);
 contactRoutes.post("/contacts/remove", validateDevice, contacts.removeContact);
 contactRoutes.post("/push", validatePush, contacts.savePushToken);
 contactRoutes.get("/inbox", contacts.inbox);
+contactRoutes.post("/location/share", contacts.shareLocation);
+contactRoutes.post("/location/view", validateDevice, contacts.readLocation);

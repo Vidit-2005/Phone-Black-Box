@@ -56,6 +56,7 @@ export async function removeContact(req, res) {
     { _id: req.device._id },
     { $pull: { contacts: device } },
   );
+  await req.app.locals.db.collection("liveLocations").deleteOne({ _id: req.device._id, device });
   await incidents.updateMany(
     { owner: req.device._id },
     { $pull: { delivery: { device } } },
@@ -98,4 +99,50 @@ export async function inbox(req, res) {
       .limit(100)
       .toArray(),
   );
+}
+
+// One short-lived fix per sender, addressed to a single accepted contact.
+export async function shareLocation(req, res) {
+  const fixes = req.app.locals.db.collection("liveLocations");
+  const _id = req.device._id;
+  if (req.body?.stop === true) {
+    await fixes.deleteOne({ _id });
+    return res.json({ ok: true });
+  }
+  const { device, lat, lon, time, accuracy } = req.body ?? {};
+  if (!Number.isFinite(lat) || Math.abs(lat) > 90 ||
+      !Number.isFinite(lon) || Math.abs(lon) > 180 ||
+      !Number.isFinite(accuracy) || accuracy < 0 ||
+      !Number.isSafeInteger(time) || Math.abs(Date.now() - time) > 20000)
+    return res.status(400).json({ error: "A recent location is required" });
+  if (!req.device.contacts.includes(device))
+    return res.status(403).json({ error: "Contact is no longer linked" });
+  const expires = new Date(Math.min(time, Date.now()) + 30000);
+  const fix = { device, lat, lon, time, accuracy, expires };
+  const zone = req.body.zone;
+  if (zone?.share === true) {
+    if (!Number.isFinite(zone.lat) || Math.abs(zone.lat) > 90 ||
+        !Number.isFinite(zone.lon) || Math.abs(zone.lon) > 180 ||
+        !Number.isFinite(zone.radius) || zone.radius < 100 || zone.radius > 100000 ||
+        typeof zone.name !== "string")
+      return res.status(400).json({ error: "Invalid safe zone" });
+    fix.zone = { lat: zone.lat, lon: zone.lon, radius: zone.radius, name: zone.name };
+  }
+  await fixes.replaceOne({ _id }, fix, { upsert: true });
+  res.json({ ok: true });
+}
+
+export async function readLocation(req, res) {
+  const db = req.app.locals.db;
+  const _id = req.validated.device;
+  const device = req.device._id;
+  const owner = await db.collection("devices").findOne(
+    { _id, contacts: device }, { projection: { _id: 1 } },
+  );
+  if (!owner) return res.status(403).json({ error: "Connection unavailable" });
+  const fix = await db.collection("liveLocations").findOne(
+    { _id, device, expires: { $gt: new Date() } },
+    { projection: { _id: 0, device: 0, expires: 0 } },
+  );
+  res.json({ fix });
 }

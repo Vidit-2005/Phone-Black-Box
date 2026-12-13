@@ -26,6 +26,7 @@ await db
 await db
   .collection("invites")
   .createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
+await db.collection("liveLocations").createIndex({ expires: 1 }, { expireAfterSeconds: 0 });
 const app = express();
 app.locals.db = db;
 configureHttp(app);
