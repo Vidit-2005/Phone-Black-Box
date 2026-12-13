@@ -1,0 +1,19 @@
+{
+  "name": "phone-black-box-api",
+  "version": "1.0.0",
+  "description": "Relay API for accounts, emergency contacts and incident alerts",
+  "main": "server.mjs",
+  "scripts": {
+    "test": "node --test api.test.mjs",
+    "start": "node server.mjs"
+  },
+  "private": true,
+  "license": "ISC",
+  "type": "module",
+  "dependencies": {
+    "express": "^5.3.0",
+    "express-rate-limit": "^8.7.5",
+    "firebase-admin": "^14.5.1",
+    "mongodb": "^6.22.0"
+  }
+}
