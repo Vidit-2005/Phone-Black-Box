@@ -67,8 +67,13 @@ export async function removeContact(req, res) {
 export async function savePushToken(req, res) {
   const devices = req.app.locals.db.collection("devices");
   const { token } = req.validated;
+  // A phone that switches accounts should only receive the current account's alerts.
+  await devices.updateMany(
+    { _id: { $ne: req.device._id }, pushToken: token },
+    { $unset: { pushToken: "" } },
+  );
   await devices.updateOne(
-    { _id: req.device._id },
+    { _id: req.device._id, session: req.device.session },
     { $set: { pushToken: token } },
   );
   res.json({ enabled: pushEnabled });

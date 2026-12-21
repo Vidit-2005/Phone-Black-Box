@@ -50,3 +50,21 @@ export function validateIncident(req, res, next) {
   req.validated = { id, time, lat, lon, kind, zone, targets: req.body.targets };
   next();
 }
+
+const classes = new Set([
+  "crash", "near_miss", "normal_driving", "braking", "hard_braking",
+  "turn", "sharp_turn", "bump", "pothole",
+]);
+
+export function validateHistory(req, res, next) {
+  const { state, vote } = req.body;
+  const { kind } = req.validated;
+  const cancelled = state === "cancelled" && ["crash", "fall"].includes(kind);
+  const privateZone = state === "local" && kind.startsWith("zone_");
+  if ((!cancelled && !privateZone) ||
+      (vote != null && (!cancelled || !classes.has(vote)))) {
+    return res.status(400).json({ error: "Invalid history entry or vote" });
+  }
+  Object.assign(req.validated, { state, vote });
+  next();
+}

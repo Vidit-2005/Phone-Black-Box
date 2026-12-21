@@ -4,7 +4,7 @@
   "description": "Relay API for accounts, emergency contacts and incident alerts",
   "main": "server.mjs",
   "scripts": {
-    "test": "node --test api.test.mjs",
+    "test": "node --test api.test.mjs push.test.mjs",
     "start": "node server.mjs"
   },
   "private": true,

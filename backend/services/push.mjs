@@ -1,13 +1,13 @@
 import { initializeApp, applicationDefault } from "firebase-admin/app";
 import { getMessaging } from "firebase-admin/messaging";
 const push = process.env.GOOGLE_APPLICATION_CREDENTIALS
-  ? getMessaging(initializeApp({ credential: applicationDefault() }))
+  ? getMessaging(initializeApp({ projectId: "phone-black-box-eed88", credential: applicationDefault() }))
   : null;
 
 export const pushEnabled = Boolean(push);
 let busy = false;
-export async function dispatch(db) {
-  if (!push || busy) return;
+export async function dispatch(db, sender = push) {
+  if (!sender || busy) return;
   busy = true;
   try {
     const incidents = db.collection("incidents"),
@@ -20,11 +20,15 @@ export async function dispatch(db) {
         const target = await devices.findOne({ _id: recipient.device });
         if (!target?.pushToken) continue;
         try {
-          await push.send({
+          await sender.send({
             token: target.pushToken,
+            android: {
+              priority: "high",
+              notification: { channelId: "shared_events", tag: String(event._id) },
+            },
             notification: {
               title: "Phone Black Box",
-              body: "A trusted contact has shared an event. Open your inbox for details.",
+              body: "A trusted contact has shared an event. Open Alerts for details.",
             },
           });
           await incidents.updateOne(
@@ -32,7 +36,7 @@ export async function dispatch(db) {
             { $set: { "delivery.$.state": "provider_accepted" } },
           );
         } catch (e) {
-          if (e.code === "messaging/registration-token-not-registered")
+          if (["messaging/registration-token-not-registered", "messaging/invalid-registration-token"].includes(e.code))
             await devices.updateOne(
               { _id: target._id, pushToken: target.pushToken },
               { $unset: { pushToken: "" } },
