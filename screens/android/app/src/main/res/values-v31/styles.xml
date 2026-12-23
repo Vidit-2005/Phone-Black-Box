@@ -1,0 +1,6 @@
+<resources>
+    <style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">
+        <item name="android:windowSplashScreenBackground">#121318</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/relay_mark</item>
+    </style>
+</resources>

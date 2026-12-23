@@ -1,0 +1,793 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+
+import 'ui.dart';
+
+LatLng? point(Map? data) {
+  if (data?['lat'] is! num || data?['lon'] is! num) return null;
+  return LatLng(
+    (data!['lat'] as num).toDouble(),
+    (data['lon'] as num).toDouble(),
+  );
+}
+
+String coordinates(LatLng p) =>
+    '${p.latitude.toStringAsFixed(5)}, ${p.longitude.toStringAsFixed(5)}';
+Map? zoneData(Map event) {
+  try {
+    final data = jsonDecode(event['zone'] ?? 'null');
+    if (data is Map && point(data) != null && data['radius'] is num) {
+      return data;
+    }
+  } catch (_) {}
+  return null;
+}
+
+class AreaMap extends StatelessWidget {
+  const AreaMap({
+    super.key,
+    required this.center,
+    this.controller,
+    this.radius,
+    this.marker,
+    this.choose,
+    this.tag = 'Zone center',
+    this.color = violet,
+    this.height = 172,
+  });
+  final LatLng center;
+  final MapController? controller;
+  final double? radius;
+  final LatLng? marker;
+  final ValueChanged<LatLng>? choose;
+  final String tag;
+  final Color color;
+  final double height;
+  @override
+  Widget build(BuildContext context) {
+    final bounds = math.max(
+      radius ?? 120,
+      marker == null ? 0 : const Distance()(center, marker!),
+    );
+    final zoom =
+        math.log(
+          156543.03 *
+              math.cos(center.latitude * math.pi / 180).abs() *
+              height /
+              (2.9 * bounds),
+        ) /
+        math.ln2;
+    return SizedBox(
+      height: height,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: FlutterMap(
+              mapController: controller,
+              key: controller == null
+                  ? ValueKey((center, radius, marker))
+                  : null,
+              options: MapOptions(
+                initialCenter: controller == null ? center : marker!,
+                initialZoom: choose != null && radius == null
+                    ? 3.0
+                    : zoom.clamp(1, 18).toDouble(),
+                minZoom: 1,
+                maxZoom: 19,
+                backgroundColor: const Color(0xffdad7e5),
+                interactionOptions: InteractionOptions(
+                  flags: choose == null && controller == null
+                      ? InteractiveFlag.none
+                      : InteractiveFlag.drag |
+                            InteractiveFlag.pinchZoom |
+                            InteractiveFlag.doubleTapZoom,
+                ),
+                onTap: choose == null ? null : (_, p) => choose!(p),
+              ),
+              children: [
+                ColorFiltered(
+                  colorFilter: const ColorFilter.matrix([
+                    .26,
+                    .46,
+                    .13,
+                    0,
+                    14,
+                    .26,
+                    .46,
+                    .13,
+                    0,
+                    10,
+                    .26,
+                    .46,
+                    .13,
+                    0,
+                    30,
+                    0,
+                    0,
+                    0,
+                    1,
+                    0,
+                  ]),
+                  child: TileLayer(
+                    urlTemplate:
+                        'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                    userAgentPackageName: 'in.phoneblackbox.phone_black_box',
+                    maxNativeZoom: 19,
+                  ),
+                ),
+                if (radius != null)
+                  CircleLayer(
+                    circles: [
+                      CircleMarker(
+                        point: center,
+                        radius: radius!,
+                        useRadiusInMeter: true,
+                        color: color.withValues(alpha: .38),
+                        borderColor: Color.lerp(color, bg, .5)!,
+                        borderStrokeWidth: 2,
+                      ),
+                    ],
+                  ),
+                if (radius != null || marker != null)
+                  MarkerLayer(
+                    markers: [
+                      Marker(
+                        point: marker ?? center,
+                        width: 34,
+                        height: 34,
+                        child: Container(
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: color.withValues(alpha: .35),
+                            border: Border.all(color: white),
+                          ),
+                          child: Icon(
+                            marker == null && radius != null
+                                ? Icons.location_on
+                                : Icons.circle,
+                            size: marker == null ? 25 : 17,
+                            color: ink,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+          Positioned(
+            left: 10,
+            top: 10,
+            right: controller == null ? 10 : 64,
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: FittedBox(fit: BoxFit.scaleDown, child: badge(tag, color)),
+            ),
+          ),
+          Positioned(
+            right: 4,
+            bottom: 3,
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+              color: Colors.white.withValues(alpha: .85),
+              child: Text(
+                '© OpenStreetMap contributors',
+                style: type(10, color: bg),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class AdultPage extends StatelessWidget {
+  const AdultPage({
+    super.key,
+    required this.zone,
+    required this.alerts,
+    required this.sharingControls,
+    required this.liveFix,
+    required this.invite,
+    required this.openCheck,
+    required this.edit,
+    required this.remove,
+  });
+  final Map? zone;
+  final Widget sharingControls;
+  final Map? liveFix;
+  final VoidCallback alerts, openCheck, edit, remove, invite;
+  @override
+  Widget build(BuildContext context) {
+    final center = point(zone);
+    return PageFrame(
+      tag: zone == null ? 'Standby' : 'Zone active',
+      accent: zone == null ? violet : lime,
+      onAlerts: alerts,
+      footer: action(
+        zone == null ? 'Set safe zone' : 'Edit safe zone',
+        Icons.location_on_outlined,
+        edit,
+      ),
+      children: [
+        intro(
+          'Everyday protection',
+          'Adult safety',
+          'Start a fall check or get a reminder when you leave your safe zone.',
+        ),
+        box(
+          pad: 0,
+          child: Column(
+            children: [
+              if (liveFix != null)
+                MovingMap(position: point(liveFix)!, zone: zone)
+              else if (center != null)
+                AreaMap(
+                  center: center,
+                  radius: (zone!['radius'] as num).toDouble(),
+                  tag: 'Safe zone',
+                  color: lime,
+                )
+              else
+                Container(
+                  height: 156,
+                  color: mint,
+                  alignment: Alignment.center,
+                  child: const CustomPaint(
+                    size: Size.square(140),
+                    painter: Art('orbit'),
+                  ),
+                ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: tile(
+                  Icons.my_location,
+                  zone?['name'] ?? 'Choose a safe zone',
+                  center == null
+                      ? 'Set the center and boundary radius'
+                      : '${zone!['radius'].round()} m radius',
+                  tap: edit,
+                ),
+              ),
+            ],
+          ),
+        ),
+        space,
+        section('Protection settings'),
+        group([
+          tile(
+            Icons.monitor_heart_outlined,
+            'Fall check',
+            'Start a check manually or try a practice run.',
+            tap: openCheck,
+          ),
+          tile(
+            Icons.notifications_none,
+            'Zone exit alerts',
+            zone == null
+                ? 'Set a zone to enable reminders.'
+                : zone!['share'] == true
+                ? 'Zone events shared with linked accounts.'
+                : zone!['notifyExit'] == true
+                ? 'Care Circle gets exits without your location.'
+                : 'Only you get reminders. Tap to edit sharing.',
+            tap: edit,
+            end: Switch(
+              value: zone != null,
+              onChanged: (v) => v ? edit() : remove(),
+            ),
+          ),
+        ]),
+        space,
+        sharingControls,
+        secondary('Invite or link an account', Icons.link, invite),
+        secondary(
+          'Android permissions',
+          Icons.settings_outlined,
+          () => bridge.invokeMethod('settings'),
+        ),
+      ],
+    );
+  }
+}
+
+class ZoneEditor extends StatefulWidget {
+  const ZoneEditor({
+    super.key,
+    required this.zone,
+    required this.close,
+    required this.saved,
+    required this.canShare,
+  });
+  final Map? zone;
+  final VoidCallback close;
+  final ValueChanged<Map> saved;
+  final bool canShare;
+  @override
+  State<ZoneEditor> createState() => _ZoneEditor();
+}
+
+class _ZoneEditor extends State<ZoneEditor> {
+  late final name = TextEditingController(text: widget.zone?['name']);
+  late double radius = (widget.zone?['radius'] as num?)?.toDouble() ?? 300;
+  late LatLng? center = point(widget.zone);
+  late bool share = widget.zone?['share'] == true;
+  late bool notifyExit = widget.zone == null
+      ? widget.canShare
+      : widget.zone?['notifyExit'] == true;
+  bool busy = false;
+  String error = '';
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  Future<void> locate() async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      final location = await bridge.invokeMapMethod('currentLocation');
+      if (mounted) setState(() => center = point(location));
+    } catch (e) {
+      error = errorText(e);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> coordinatesDialog() async {
+    final lat = TextEditingController(text: center?.latitude.toString() ?? ''),
+        lon = TextEditingController(text: center?.longitude.toString() ?? '');
+    final result = await showDialog<LatLng>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Zone center'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: lat,
+              decoration: const InputDecoration(labelText: 'Latitude'),
+            ),
+            gap,
+            TextField(
+              controller: lon,
+              decoration: const InputDecoration(labelText: 'Longitude'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              final x = double.tryParse(lat.text),
+                  y = double.tryParse(lon.text);
+              if (x == null ||
+                  y == null ||
+                  !x.isFinite ||
+                  !y.isFinite ||
+                  x.abs() > 90 ||
+                  y.abs() > 180) {
+                notice(context, 'Enter valid latitude and longitude.');
+                return;
+              }
+              Navigator.pop(ctx, LatLng(x, y));
+            },
+            child: const Text('Use center'),
+          ),
+        ],
+      ),
+    );
+    if (mounted && result != null) setState(() => center = result);
+  }
+
+  Future<void> save() async {
+    if (busy) return;
+    if (center == null || name.text.trim().isEmpty) {
+      setState(() => error = 'Choose a center and enter a zone name.');
+      return;
+    }
+    final data = {
+      'name': name.text.trim(),
+      'lat': center!.latitude,
+      'lon': center!.longitude,
+      'radius': radius,
+      'share': share,
+      'notifyExit': notifyExit,
+    };
+    setState(() => busy = true);
+    try {
+      await bridge.invokeMethod('zoneAdd', data);
+      if (mounted) widget.saved(data);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = errorText(e);
+        });
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PageFrame(
+    tag: 'Safe zone',
+    onClose: widget.close,
+    closeLabel: 'Cancel',
+    footer: action('Save safe zone', Icons.check, busy ? null : save),
+    children: [
+      intro(
+        'Adult safety   /   Safe zone',
+        'Set your safe zone',
+        'Choose a center and radius. Tap the map to move the pin.',
+      ),
+      box(
+        pad: 0,
+        child: Column(
+          children: [
+            AreaMap(
+              center: center ?? const LatLng(20.59, 78.96),
+              radius: center == null ? null : radius,
+              choose: (p) => setState(() => center = p),
+              tag: center == null ? 'Choose a point' : 'Edit boundary',
+              height: 156,
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: tile(
+                Icons.location_on_outlined,
+                'Zone center',
+                center == null ? 'Enter coordinates' : coordinates(center!),
+                tap: coordinatesDialog,
+              ),
+            ),
+          ],
+        ),
+      ),
+      secondary(
+        busy ? 'Please wait…' : 'Use current location',
+        Icons.my_location,
+        busy ? null : locate,
+      ),
+      title('Zone name'),
+      const SizedBox(height: 8),
+      TextField(
+        controller: name,
+        maxLength: 120,
+        decoration: const InputDecoration(
+          hintText: 'Park walks',
+          counterText: '',
+          suffixIcon: Icon(Icons.edit_outlined),
+        ),
+      ),
+      gap,
+      box(
+        child: Column(
+          children: [
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                title('Boundary radius'),
+                title('${radius.round()} m', violet),
+              ],
+            ),
+            Slider(
+              value: radius,
+              min: 100,
+              max: math.max(500, radius),
+              divisions: radius <= 500 ? 8 : null,
+              onChanged: (v) => setState(() => radius = v.roundToDouble()),
+            ),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                label('100 m'),
+                label('${math.max(500, radius).round()} m'),
+              ],
+            ),
+          ],
+        ),
+      ),
+      tile(
+        Icons.notifications_active_outlined,
+        'Notify Care Circle on exit',
+        widget.canShare
+            ? 'Linked contacts get an exit alert. They need push enabled for a phone notification.'
+            : 'Create an invitation on this phone and have a contact accept it to receive alerts.',
+        end: Switch(
+          value: share || notifyExit,
+          onChanged: (v) => setState(() {
+            notifyExit = v;
+            if (!v) share = false;
+          }),
+        ),
+      ),
+      tile(
+        Icons.location_on_outlined,
+        'Share location snapshots',
+        'Include the zone boundary and location on entry and exit. Also show the boundary during live sharing.',
+        end: Switch(
+          value: share,
+          onChanged: (v) => setState(() {
+            share = v;
+            if (v) notifyExit = true;
+          }),
+        ),
+      ),
+      if (error.isNotEmpty) detail(error, coral),
+      secondary(
+        'Android location settings',
+        Icons.settings_outlined,
+        () => bridge.invokeMethod('settings'),
+      ),
+    ],
+  );
+}
+
+class CarePage extends StatelessWidget {
+  const CarePage({
+    super.key,
+    required this.fetchLocation,
+    required this.person,
+    required this.close,
+    required this.events,
+  });
+  final Future<dynamic> Function() fetchLocation;
+  final Map person;
+  final VoidCallback close;
+  final List<Map> events;
+  @override
+  Widget build(BuildContext context) {
+    final zone = events.map(zoneData).nonNulls.firstOrNull;
+    final name = person['name'];
+    return PageFrame(
+      tag: 'Care partner',
+      accent: muted,
+      footer: action('Done', Icons.check, close),
+      children: [
+        intro(
+          'Caregiver view',
+          name,
+          'Connected through an accepted invitation.',
+        ),
+        section('Live location'),
+        LiveLocation(key: ValueKey(person['device']), fetch: fetchLocation),
+        space,
+        section('What $name shares'),
+        group([
+          tile(
+            Icons.location_on_outlined,
+            'Last zone event',
+            zone == null
+                ? 'No zone details shared yet'
+                : '${zone['name']} · ${zone['radius'].round()} m radius',
+          ),
+          tile(
+            Icons.notifications_none,
+            'Notifications',
+            'Shared incidents and enabled zone updates',
+          ),
+          tile(
+            Icons.schedule,
+            'Location access',
+            'Live while enabled, plus shared event snapshots',
+          ),
+        ]),
+        space,
+        tile(
+          Icons.lock_outline,
+          '$name controls sharing',
+          'You can view shared events. Only $name can change their zone or stop sharing.',
+        ),
+      ],
+    );
+  }
+}
+
+class LiveLocation extends StatefulWidget {
+  const LiveLocation({super.key, required this.fetch});
+  final Future<dynamic> Function() fetch;
+  @override
+  State<LiveLocation> createState() => _LiveLocationState();
+}
+
+class _LiveLocationState extends State<LiveLocation>
+    with WidgetsBindingObserver {
+  Timer? timer;
+  Map? fix;
+  String message = 'Checking location…';
+  bool loading = false;
+  int age = 0, generation = 0;
+  int ageOf(Map data) =>
+      (DateTime.now().millisecondsSinceEpoch - data['time'] as int) ~/ 1000;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    start();
+  }
+
+  void start() {
+    refresh();
+    timer = Timer.periodic(const Duration(seconds: 1), (tick) {
+      if (fix != null) {
+        setState(() {
+          age = ageOf(fix!);
+          if (age >= 30) {
+            fix = null;
+            message = 'Waiting for a fresh location.';
+          }
+        });
+      }
+      if (tick.tick % 5 == 0) refresh();
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    timer?.cancel();
+    generation++;
+    setState(() {
+      fix = null;
+      message = 'Checking location…';
+    });
+    if (state == AppLifecycleState.resumed) start();
+  }
+
+  Future<void> refresh() async {
+    if (loading) return;
+    loading = true;
+    final version = generation;
+    try {
+      final Map? next = (await widget.fetch())['fix'];
+      if (!mounted || version != generation) return;
+      setState(() {
+        age = next == null ? 0 : ageOf(next);
+        fix = age < 30 && point(next) != null ? next : null;
+        message =
+            'No live location. Your contact can start sharing in Adult safety.';
+      });
+    } catch (e) {
+      if (mounted && version == generation) {
+        setState(() {
+          fix = null;
+          message = errorText(e);
+        });
+      }
+    } finally {
+      loading = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final position = point(fix);
+    if (position == null) return detail(message);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        MovingMap(position: position, zone: fix!['zone']),
+        gap,
+        detail(
+          'Updated ${math.max(0, age)}s ago · ±${fix!['accuracy'].round()} m',
+        ),
+        secondary(
+          'Open in Maps',
+          Icons.map_outlined,
+          () => bridge.invokeMethod('map', {
+            'lat': position.latitude,
+            'lon': position.longitude,
+          }),
+        ),
+      ],
+    );
+  }
+}
+
+class MovingMap extends StatefulWidget {
+  const MovingMap({super.key, required this.position, this.zone});
+  final LatLng position;
+  final Map? zone;
+  @override
+  State<MovingMap> createState() => _MovingMapState();
+}
+
+class _MovingMapState extends State<MovingMap>
+    with SingleTickerProviderStateMixin {
+  final controller = MapController();
+  late LatLng start = widget.position;
+  late LatLng pin = widget.position;
+  late final AnimationController animation =
+      AnimationController(
+        vsync: this,
+        duration: const Duration(milliseconds: 850),
+      )..addListener(() {
+        final t = Curves.easeInOut.transform(animation.value);
+        final end = widget.position;
+        setState(() {
+          pin = LatLng(
+            start.latitude + (end.latitude - start.latitude) * t,
+            start.longitude + (end.longitude - start.longitude) * t,
+          );
+        });
+        controller.move(pin, controller.camera.zoom);
+      });
+
+  @override
+  void didUpdateWidget(MovingMap oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.position == widget.position) return;
+    start = pin;
+    if (MediaQuery.disableAnimationsOf(context) ||
+        const Distance()(start, widget.position) > 500) {
+      animation.stop();
+      pin = widget.position;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) controller.move(pin, controller.camera.zoom);
+      });
+    } else {
+      animation.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    animation.dispose();
+    controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final center = point(widget.zone);
+    final radius = (widget.zone?['radius'] as num?)?.toDouble();
+    final distance = center == null
+        ? null
+        : const Distance()(center, widget.position);
+    final outside = distance != null && radius != null && distance > radius;
+    return Stack(
+      children: [
+        AreaMap(
+          controller: controller,
+          center: center ?? pin,
+          marker: pin,
+          radius: radius,
+          height: 250,
+          color: outside ? coral : lime,
+          tag: center == null
+              ? 'Live location'
+              : '${outside ? "Outside" : "Inside"} · ${widget.zone!['name']}',
+        ),
+        Positioned(
+          right: 8,
+          top: 8,
+          child: IconButton.filled(
+            tooltip: 'Center on live location',
+            icon: const Icon(Icons.my_location),
+            onPressed: () => controller.move(pin, controller.camera.zoom),
+          ),
+        ),
+      ],
+    );
+  }
+}

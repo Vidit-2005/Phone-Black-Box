@@ -22,13 +22,16 @@ export async function dispatch(db, sender = push) {
         try {
           await sender.send({
             token: target.pushToken,
+            ...(event.kind === "zone_exit" ? { data: { kind: "zone_exit" } } : {}),
             android: {
               priority: "high",
               notification: { channelId: "shared_events", tag: String(event._id) },
             },
             notification: {
               title: "Phone Black Box",
-              body: "A trusted contact has shared an event. Open Alerts for details.",
+              body: event.kind === "zone_exit"
+                ? "A linked contact left their safe zone. Open Inbox for details."
+                : "A trusted contact has shared an event. Open Inbox for details.",
             },
           });
           await incidents.updateOne(

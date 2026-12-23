@@ -1,1 +1,8 @@
 dataset
+.DS_Store
+.idea/
+__pycache__/
+.ipynb_checkpoints/
+.env
+google-services.json
+*firebase-adminsdk*.json
