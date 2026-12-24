@@ -7,7 +7,8 @@ import com.google.android.gms.location.*
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
-import java.util.concurrent.atomic.AtomicBoolean
+import android.location.Location
+import android.os.Handler
 import org.json.JSONObject
 
 class LiveShare : Service() {
@@ -25,7 +26,11 @@ class LiveShare : Service() {
     }
 
     private val client by lazy { LocationServices.getFusedLocationProviderClient(this) }
-    private val busy = AtomicBoolean()
+    private val main = Handler(Looper.getMainLooper())
+    private var uploading = false
+    private var pending: Location? = null
+    private var newest = Long.MIN_VALUE
+    private val retry = Runnable { sendNext() }
     @Volatile private var running = false
     private lateinit var connection: Connection
 
@@ -48,32 +53,85 @@ class LiveShare : Service() {
 
     private val callback = object : LocationCallback() {
         override fun onLocationResult(result: LocationResult) {
-            val loc = result.lastLocation ?: return
-            val target = recipient ?: return
-            if (!running || System.currentTimeMillis() - loc.time > 15000) return
-            val fix = mapOf("lat" to loc.latitude, "lon" to loc.longitude,
-                "time" to loc.time, "accuracy" to loc.accuracy.toDouble())
-            lastFix = fix
-            if (!busy.compareAndSet(false, true)) return
-            val data = JSONObject(fix).put("device", target)
-            val zone = JSONObject(getSharedPreferences("zone", 0).getString("definition", "{}")!!)
-            if (zone.optBoolean("share")) data.put("zone", zone)
-            uploads.execute {
-                try {
-                    if (!running) return@execute
-                    val code = runCatching { post(data) }.getOrDefault(0)
-                    if (!running) return@execute
-                    status = when (code) {
-                        200 -> "Sharing · ±${loc.accuracy.toInt()} m"
-                        401, 403 -> {
-                            stopSelf()
-                            "Connection unavailable"
-                        }
-                        else -> "Upload failed · retrying"
+            result.lastLocation?.let { accept(it) }
+        }
+    }
+
+    // Request a fresh fix if the continuous subscription goes quiet.
+    private val watchdog = object : Runnable {
+        override fun run() {
+            if (!running) return
+            status = "Waiting for fresh GPS…"
+            main.postDelayed(this, 10000L)
+            try {
+                val request = CurrentLocationRequest.Builder()
+                    .setPriority(Priority.PRIORITY_HIGH_ACCURACY)
+                    .setMaxUpdateAgeMillis(0L).setDurationMillis(8000L).build()
+                client.getCurrentLocation(request, null)
+                    .addOnSuccessListener { loc -> loc?.let { accept(it) } }
+            } catch (_: SecurityException) {
+                stopSelf()
+            }
+        }
+    }
+
+    private fun accept(loc: Location) {
+        if (!running || loc.elapsedRealtimeNanos <= newest ||
+            System.currentTimeMillis() - loc.time > 15000) return
+        newest = loc.elapsedRealtimeNanos
+        main.removeCallbacks(watchdog)
+        main.postDelayed(watchdog, 10000L)
+        lastFix = mapOf("lat" to loc.latitude, "lon" to loc.longitude,
+            "time" to loc.time, "accuracy" to loc.accuracy.toDouble())
+        // Main-thread callbacks replace the waiting fix while one POST is in flight.
+        pending = loc
+        sendNext()
+    }
+
+    private fun sendNext() {
+        if (!running || uploading) return
+        val target = recipient ?: return
+        val loc = pending ?: return
+        pending = null
+        main.removeCallbacks(retry)
+        if (System.currentTimeMillis() - loc.time > 15000) return
+        uploading = true
+        uploads.execute {
+            if (!running) return@execute
+            val code = runCatching {
+                val data = JSONObject().put("device", target)
+                    .put("lat", loc.latitude).put("lon", loc.longitude)
+                    .put("time", loc.time).put("accuracy", loc.accuracy.toDouble())
+                savedZones(getSharedPreferences("zone", 0))
+                    .filter { it.optBoolean("share") }
+                    .minByOrNull {
+                        val distance = FloatArray(1)
+                        Location.distanceBetween(loc.latitude, loc.longitude,
+                            it.getDouble("lat"), it.getDouble("lon"), distance)
+                        distance[0]
+                    }?.let { data.put("zone", it) }
+                post(data)
+            }.getOrDefault(0)
+            main.post {
+                uploading = false
+                if (!running) return@post
+                when (code) {
+                    200 -> status = "Sharing · ±${loc.accuracy.toInt()} m"
+                    401, 403 -> {
+                        status = "Connection unavailable"
+                        stopSelf()
+                        return@post
                     }
-                } finally {
-                    busy.set(false)
+                    else -> {
+                        status = "Upload failed · retrying"
+                        if (pending == null) {
+                            pending = loc
+                            main.postDelayed(retry, 2500L)
+                            return@post
+                        }
+                    }
                 }
+                sendNext()
             }
         }
     }
@@ -101,8 +159,12 @@ class LiveShare : Service() {
             running = true
             recipient = device
             status = "Waiting for GPS…"
-            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 5000L)
-                .setMinUpdateIntervalMillis(5000L).build()
+            val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
+                .setMinUpdateIntervalMillis(2000L)
+                .setWaitForAccurateLocation(false)
+                .setMaxUpdateAgeMillis(2000L)
+                .setMaxUpdateDelayMillis(0L).build()
+            main.postDelayed(watchdog, 10000L)
             client.requestLocationUpdates(request, callback, Looper.getMainLooper())
                 .addOnFailureListener { stopSelf() }
         } catch (_: SecurityException) {
@@ -114,6 +176,8 @@ class LiveShare : Service() {
     override fun onDestroy() {
         if (running) {
             running = false
+            main.removeCallbacksAndMessages(null)
+            pending = null
             recipient = null
             lastFix = null
             status = ""

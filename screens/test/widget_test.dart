@@ -10,11 +10,13 @@ void main() {
   late Map<String, dynamic> prefs;
   late List<Map> linked, history;
   late bool active;
+  List<Map> zones = [];
   String? missing;
   bool denied = false;
   String? driveClass;
   void mock(int stage, String token) {
     calls = [];
+    zones = [];
     missing = null;
     denied = false;
     prefs = {};
@@ -28,6 +30,12 @@ void main() {
         ) async {
           calls.add(call);
           switch (call.method) {
+            case 'zones':
+              return jsonEncode(zones);
+            case 'zoneAdd':
+              return call.arguments['id'] ?? 'new-zone';
+            case 'currentLocation':
+              return {'lat': 26.8, 'lon': 75.8};
             case 'connection':
               return token;
             case 'setupStage':
@@ -131,6 +139,48 @@ void main() {
     await tester.tap(find.text(text));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Add, edit and remove a second zone without changing the first', (
+    tester,
+  ) async {
+    mock(3, 'saved');
+    zones.add({
+      'id': 'home-zone',
+      'name': 'My home',
+      'lat': 25.0,
+      'lon': 76.0,
+      'radius': 300,
+    });
+    await show(tester);
+    await tap(tester, 'Adult safety');
+    await tap(tester, 'Add safe zone');
+    await tap(tester, 'Use current location');
+    await tester.enterText(find.byType(TextField), 'Office');
+    await tap(tester, 'Save safe zone');
+    expect(find.text('My home'), findsOneWidget);
+    expect(
+      calls.lastWhere((c) => c.method == 'zoneAdd').arguments['id'],
+      isNull,
+    );
+    await tap(tester, 'Office');
+    await tester.enterText(find.byType(TextField), 'Workplace');
+    await tap(tester, 'Save safe zone');
+    expect(
+      calls.lastWhere((c) => c.method == 'zoneAdd').arguments['id'],
+      'new-zone',
+    );
+    expect(find.text('Office'), findsNothing);
+    await tap(tester, 'Workplace');
+    await tap(tester, 'Remove safe zone');
+    await tap(tester, 'Remove');
+    expect(
+      calls.lastWhere((c) => c.method == 'zoneRemove').arguments,
+      'new-zone',
+    );
+    expect(find.text('Workplace'), findsNothing);
+    expect(find.text('My home'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+  });
 
   for (final sensor in ['GPS', 'Accelerometer', 'Gyroscope']) {
     testWidgets('Missing $sensor blocks starting a ride', (tester) async {

@@ -174,7 +174,7 @@ class MainActivity : FlutterActivity() {
                         startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://maps.google.com/?q=$lat,$lon")))
                         result.success(null)
                     }
-                    "zone" -> result.success(Zone(this).definition())
+                    "zones" -> result.success(Zone(this).definitions())
                     "searchPlaces" -> {
                         val query = (call.arguments as String).trim()
                         val context = applicationContext
@@ -212,9 +212,8 @@ class MainActivity : FlutterActivity() {
                                     "time" to loc.time, "accuracy" to loc.accuracy.toDouble()))
                             }.addOnFailureListener { result.error("gps",it.localizedMessage,null) }
                     }
-                    "zoneName" -> result.success(Zone(this).name())
                     "zoneAdd" -> Zone(this).add(call.arguments as Map<*, *>, result)
-                    "zoneRemove" -> Zone(this).remove(result)
+                    "zoneRemove" -> Zone(this).remove(call.arguments as String, result)
                     "connection" -> result.success(Connection(this).token())
                     "setupStage" -> result.success(getSharedPreferences("onboarding",0).getInt("stage",0))
                     "saveSetupStage" -> {getSharedPreferences("onboarding",0).edit().putInt("stage",call.arguments as Int).apply();result.success(null)}

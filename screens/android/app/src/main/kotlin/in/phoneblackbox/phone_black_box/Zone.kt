@@ -10,6 +10,15 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.UUID
 import org.json.JSONObject
 
+// Keep the original keys and registered request ID for existing installations.
+private fun definitionKey(id: String) = if (id == "home-zone") "definition" else "definition:$id"
+private fun lastKey(id: String) = if (id == "home-zone") "last" else "last:$id"
+
+internal fun savedZones(prefs: SharedPreferences): List<JSONObject> =
+    prefs.all.entries.filter { it.key == "definition" || it.key.startsWith("definition:") }
+        .map { JSONObject(it.value as String) }
+        .sortedBy { it.getString("name").lowercase() }
+
 class ZoneReceiver : BroadcastReceiver() {
     override fun onReceive(c: Context, intent: Intent) {
         val event = GeofencingEvent.fromIntent(intent) ?: return
@@ -21,12 +30,15 @@ class ZoneReceiver : BroadcastReceiver() {
                 else -> return
             }
         val prefs = c.getSharedPreferences("zone", 0)
-        val zone = JSONObject(prefs.getString("definition", "{}")!!)
-        if (
-            event.triggeringGeofences?.none { it.requestId == zone.optString("id") } != false ||
-                prefs.getString("last", "") == kind
-        )
-            return
+        for (id in event.triggeringGeofences.orEmpty().map { it.requestId }.distinct()) {
+            val definition = prefs.getString(definitionKey(id), null) ?: continue
+            if (prefs.getString(lastKey(id), "") == kind) continue
+            record(c, event, kind, JSONObject(definition), prefs, id)
+        }
+    }
+
+    private fun record(c: Context, event: GeofencingEvent, kind: String,
+                       zone: JSONObject, prefs: SharedPreferences, id: String) {
         val loc = event.triggeringLocation
         val linked = Circle(c).linked
         val shared = shareZoneEvent(kind, zone.optBoolean("share"), zone.optBoolean("notifyExit"), linked.length())
@@ -46,13 +58,13 @@ class ZoneReceiver : BroadcastReceiver() {
                     if (shared) linked.toString() else null,
                 ),
             )
-            prefs.edit().putString("last", kind).apply()
+            prefs.edit().putString(lastKey(id), kind).apply()
             IncidentSync.schedule(c)
             if (kind == "zone_exit") {
                 val nm = c.getSystemService(NotificationManager::class.java)
                 nm.createNotificationChannel(NotificationChannel("zones","Zone reminders",NotificationManager.IMPORTANCE_DEFAULT))
                 val open = PendingIntent.getActivity(c,8,Intent(c,MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-                nm.notify(8, Notification.Builder(c,"zones").setSmallIcon(android.R.drawable.ic_dialog_map)
+                nm.notify(id, 8, Notification.Builder(c,"zones").setSmallIcon(android.R.drawable.ic_dialog_map)
                     .setContentTitle("Outside your zone").setContentText(zone.optString("name"))
                     .setContentIntent(open).setAutoCancel(true).build())
             }
@@ -74,14 +86,13 @@ class Zone(private val a: MainActivity) {
                 if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0,
         )
 
-    fun definition() = prefs.getString("definition",null)
-    fun name() = JSONObject(prefs.getString("definition", "{}")!!).optString("name")
+    fun definitions() = org.json.JSONArray(savedZones(prefs)).toString()
 
-    fun remove(result: MethodChannel.Result) {
-        client
-            .removeGeofences(intent)
+    fun remove(id: String, result: MethodChannel.Result) {
+        require(prefs.contains(definitionKey(id))) { "Safe zone no longer exists." }
+        client.removeGeofences(listOf(id))
             .addOnSuccessListener {
-                prefs.edit().clear().apply()
+                prefs.edit().remove(definitionKey(id)).remove(lastKey(id)).apply()
                 result.success(null)
             }
             .addOnFailureListener { result.error("zone", it.localizedMessage, null) }
@@ -112,9 +123,12 @@ class Zone(private val a: MainActivity) {
                 lon in -180.0..180.0 &&
                 radius in 100f..100000f
         )
+        val existing = data["id"] as? String
+        require(existing == null || prefs.contains(definitionKey(existing))) { "Safe zone no longer exists." }
+        val id = existing ?: UUID.randomUUID().toString()
         val fence =
             Geofence.Builder()
-                .setRequestId("home-zone")
+                .setRequestId(id)
                 .setCircularRegion(lat, lon, radius)
                 .setExpirationDuration(Geofence.NEVER_EXPIRE)
                 .setTransitionTypes(
@@ -130,15 +144,15 @@ class Zone(private val a: MainActivity) {
                 prefs
                     .edit()
                     .putString(
-                        "definition",
-                        JSONObject().put("name", name).put("id", "home-zone")
+                        definitionKey(id),
+                        JSONObject().put("name", name).put("id", id)
                             .put("lat",lat).put("lon",lon).put("radius",radius.toDouble())
                             .put("share",data["share"] == true)
                             .put("notifyExit",data["notifyExit"] == true).toString(),
                     )
-                    .remove("last")
+                    .remove(lastKey(id))
                     .apply()
-                result.success(null)
+                result.success(id)
             }
             .addOnFailureListener { result.error("zone", it.localizedMessage, null) }
     }

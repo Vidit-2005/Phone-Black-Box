@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show SocketException;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -190,74 +191,87 @@ class AreaMap extends StatelessWidget {
 class AdultPage extends StatelessWidget {
   const AdultPage({
     super.key,
-    required this.zone,
+    required this.zones,
     required this.alerts,
     required this.sharingControls,
     required this.liveFix,
     required this.invite,
     required this.openCheck,
     required this.edit,
-    required this.remove,
   });
-  final Map? zone;
+  final List<Map> zones;
   final Widget sharingControls;
   final Map? liveFix;
-  final VoidCallback alerts, openCheck, edit, remove, invite;
+  final VoidCallback alerts, openCheck, invite;
+  final ValueChanged<Map?> edit;
   @override
   Widget build(BuildContext context) {
-    final center = point(zone);
+    final empty = zones.isEmpty;
+    final position = point(liveFix);
+    Map? nearest;
+    if (position != null) {
+      var best = double.infinity;
+      for (final zone in zones) {
+        final distance = const Distance()(position, point(zone)!);
+        if (distance < best) {
+          best = distance;
+          nearest = zone;
+        }
+      }
+    }
     return PageFrame(
-      tag: zone == null ? 'Standby' : 'Zone active',
-      accent: zone == null ? violet : lime,
+      tag: empty
+          ? 'Standby'
+          : zones.length == 1
+          ? 'Zone active'
+          : '${zones.length} zones active',
+      accent: empty ? violet : lime,
       onAlerts: alerts,
       footer: action(
-        zone == null ? 'Set safe zone' : 'Edit safe zone',
-        Icons.location_on_outlined,
-        edit,
+        empty ? 'Set safe zone' : 'Add safe zone',
+        Icons.add_location_alt_outlined,
+        () => edit(null),
       ),
       children: [
         intro(
           'Everyday protection',
           'Adult safety',
-          'Start a fall check or get a reminder when you leave your safe zone.',
+          'Start a fall check or get a reminder when you leave a safe zone.',
         ),
-        box(
-          pad: 0,
-          child: Column(
-            children: [
-              if (liveFix != null)
-                MovingMap(position: point(liveFix)!, zone: zone)
-              else if (center != null)
-                AreaMap(
-                  center: center,
-                  radius: (zone!['radius'] as num).toDouble(),
-                  tag: 'Safe zone',
-                  color: lime,
-                )
-              else
-                Container(
-                  height: 220,
-                  color: mint,
-                  alignment: Alignment.center,
-                  child: const CustomPaint(
-                    size: Size.square(140),
-                    painter: Art('orbit'),
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                child: tile(
-                  Icons.my_location,
-                  zone?['name'] ?? 'Choose a safe zone',
-                  center == null
-                      ? 'Set the center and boundary radius'
-                      : '${zone!['radius'].round()} m radius',
-                  tap: edit,
+        if (position != null)
+          box(
+            pad: 0,
+            child: MovingMap(position: position, zone: nearest),
+          ),
+        section('Safe zones'),
+        if (empty)
+          box(
+            child: tile(
+              Icons.my_location,
+              'Choose a safe zone',
+              'Search for a place or drop a pin on the map.',
+              tap: () => edit(null),
+            ),
+          )
+        else
+          group([
+            for (final zone in zones)
+              tile(
+                Icons.location_on_outlined,
+                zone['name'],
+                '${zone['radius'].round()} m radius · ${zone['share'] == true
+                    ? "Location shared"
+                    : zone['notifyExit'] == true
+                    ? "Exit alerts shared"
+                    : "Private"}',
+                tap: () => edit(zone),
+                end: IconButton(
+                  tooltip: 'Edit ${zone['name']}',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: () => edit(zone),
                 ),
               ),
-            ],
-          ),
-        ),
+          ]),
         space,
         section('Protection settings'),
         group([
@@ -266,22 +280,6 @@ class AdultPage extends StatelessWidget {
             'Fall check',
             'Start a check manually or try a practice run.',
             tap: openCheck,
-          ),
-          tile(
-            Icons.notifications_none,
-            'Zone exit alerts',
-            zone == null
-                ? 'Set a zone to enable reminders.'
-                : zone!['share'] == true
-                ? 'Zone events shared with linked accounts.'
-                : zone!['notifyExit'] == true
-                ? 'Care Circle gets exits without your location.'
-                : 'Only you get reminders. Tap to edit sharing.',
-            tap: edit,
-            end: Switch(
-              value: zone != null,
-              onChanged: (v) => v ? edit() : remove(),
-            ),
           ),
         ]),
         space,
@@ -303,11 +301,13 @@ class ZoneEditor extends StatefulWidget {
     required this.zone,
     required this.close,
     required this.saved,
+    this.removed,
     required this.canShare,
   });
   final Map? zone;
   final VoidCallback close;
   final ValueChanged<Map> saved;
+  final ValueChanged<String>? removed;
   final bool canShare;
   @override
   State<ZoneEditor> createState() => _ZoneEditor();
@@ -372,6 +372,42 @@ class _ZoneEditor extends State<ZoneEditor> {
     });
   }
 
+  Future<void> remove() async {
+    final zone = widget.zone!;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove safe zone?'),
+        content: Text(
+          'Stop monitoring ${zone['name']}? Other safe zones will stay active.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    setState(() => busy = true);
+    try {
+      await bridge.invokeMethod('zoneRemove', zone['id']);
+      if (mounted) widget.removed!(zone['id']);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          busy = false;
+          error = errorText(e);
+        });
+      }
+    }
+  }
+
   Future<void> save() async {
     if (busy) return;
     if (center == null || name.text.trim().isEmpty) {
@@ -379,6 +415,7 @@ class _ZoneEditor extends State<ZoneEditor> {
       return;
     }
     final data = {
+      if (widget.zone != null) 'id': widget.zone!['id'],
       'name': name.text.trim(),
       'lat': center!.latitude,
       'lon': center!.longitude,
@@ -388,8 +425,8 @@ class _ZoneEditor extends State<ZoneEditor> {
     };
     setState(() => busy = true);
     try {
-      await bridge.invokeMethod('zoneAdd', data);
-      if (mounted) widget.saved(data);
+      final id = await bridge.invokeMethod<String>('zoneAdd', data);
+      if (mounted) widget.saved({...data, 'id': id});
     } catch (e) {
       if (mounted) {
         setState(() {
@@ -409,7 +446,7 @@ class _ZoneEditor extends State<ZoneEditor> {
     children: [
       intro(
         'Adult safety   /   Safe zone',
-        'Set your safe zone',
+        widget.zone == null ? 'Add safe zone' : 'Edit safe zone',
         'Search for a place or tap the map to drop a pin.',
       ),
       box(
@@ -467,7 +504,7 @@ class _ZoneEditor extends State<ZoneEditor> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                title('Boundary radius'),
+                Flexible(child: title('Boundary radius')),
                 title('${radius.round()} m', violet),
               ],
             ),
@@ -505,7 +542,7 @@ class _ZoneEditor extends State<ZoneEditor> {
       tile(
         Icons.location_on_outlined,
         'Share location snapshots',
-        'Include the zone boundary and location on entry and exit. Also show the boundary during live sharing.',
+        'Include the zone boundary and location on entry and exit. Live sharing shows the nearest shared zone.',
         end: Switch(
           value: share,
           onChanged: (v) => setState(() {
@@ -514,6 +551,12 @@ class _ZoneEditor extends State<ZoneEditor> {
           }),
         ),
       ),
+      if (widget.zone != null && widget.removed != null)
+        secondary(
+          'Remove safe zone',
+          Icons.delete_outline,
+          busy ? null : remove,
+        ),
       if (error.isNotEmpty) detail(error, coral),
       secondary(
         'Android location settings',
@@ -620,7 +663,7 @@ class _LiveLocationState extends State<LiveLocation>
           }
         });
       }
-      if (tick.tick % 5 == 0) refresh();
+      if (tick.tick % 2 == 0) refresh();
     });
   }
 
@@ -628,6 +671,7 @@ class _LiveLocationState extends State<LiveLocation>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     timer?.cancel();
     generation++;
+    loading = false;
     setState(() {
       fix = null;
       message = 'Checking location…';
@@ -640,23 +684,32 @@ class _LiveLocationState extends State<LiveLocation>
     loading = true;
     final version = generation;
     try {
-      final Map? next = (await widget.fetch())['fix'];
+      final Map? next = (await widget.fetch().timeout(
+        const Duration(seconds: 6),
+      ))['fix'];
       if (!mounted || version != generation) return;
+      if (next != null && fix != null && next['time'] < fix!['time']) return;
       setState(() {
         age = next == null ? 0 : ageOf(next);
         fix = age < 30 && point(next) != null ? next : null;
-        message =
-            'No live location. Your contact can start sharing in Adult safety.';
+        message = next == null
+            ? 'No live location. Your contact can start sharing in Adult safety.'
+            : 'Waiting for a fresh location.';
       });
     } catch (e) {
       if (mounted && version == generation) {
         setState(() {
-          fix = null;
-          message = errorText(e);
+          if (e is TimeoutException || e is SocketException) {
+            message = 'Reconnecting…';
+            if (fix != null && ageOf(fix!) >= 30) fix = null;
+          } else {
+            fix = null;
+            message = errorText(e);
+          }
         });
       }
     } finally {
-      loading = false;
+      if (version == generation) loading = false;
     }
   }
 
@@ -675,6 +728,11 @@ class _LiveLocationState extends State<LiveLocation>
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         MovingMap(position: position, zone: fix!['zone']),
+        if (message == 'Reconnecting…' || age >= 10)
+          detail(
+            message == 'Reconnecting…' ? message : 'Waiting for fresh GPS…',
+            orange,
+          ),
         gap,
         detail(
           'Updated ${math.max(0, age)}s ago · ±${fix!['accuracy'].round()} m',

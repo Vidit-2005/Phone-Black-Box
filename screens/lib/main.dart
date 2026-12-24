@@ -180,7 +180,8 @@ class _Dashboard extends State<Dashboard> with WidgetsBindingObserver {
   int seconds = 20, revision = 0;
   String mode = 'Car', networkMessage = '';
   List<Map> phones = [], linked = [], history = [], inbox = [], care = [];
-  Map? zone, selected, contact, partner;
+  List<Map> zones = [];
+  Map? editingZone, selected, contact, partner;
   Map status = {};
   final signals = <String, List<double>>{
     'speed': [],
@@ -225,7 +226,9 @@ class _Dashboard extends State<Dashboard> with WidgetsBindingObserver {
       mode = prefs['mode'] ?? 'Car';
       phones = List<Map>.from(jsonDecode(prefs['phones'] ?? '[]'));
       linked = List<Map>.from(jsonDecode(prefs['linked'] ?? '[]'));
-      zone = jsonDecode(await bridge.invokeMethod<String>('zone') ?? 'null');
+      zones = List<Map>.from(
+        jsonDecode(await bridge.invokeMethod<String>('zones') ?? '[]'),
+      );
       await refresh();
       if (!mounted) return;
       setState(() => loaded = true);
@@ -379,6 +382,11 @@ class _Dashboard extends State<Dashboard> with WidgetsBindingObserver {
     } catch (e) {
       if (mounted) notice(context, errorText(e));
     }
+  }
+
+  void editZone(Map? value) {
+    editingZone = value;
+    open(Screen.zone);
   }
 
   void open(Screen next) {
@@ -880,26 +888,27 @@ class _Dashboard extends State<Dashboard> with WidgetsBindingObserver {
           sharingControls: sharingControls,
           liveFix: liveFix,
           invite: () => open(Screen.invite),
-          zone: zone,
+          zones: zones,
           alerts: alerts,
           openCheck: () => open(Screen.fall),
-          edit: () => open(Screen.zone),
-          remove: () async {
-            try {
-              await bridge.invokeMethod('zoneRemove');
-              if (mounted) setState(() => zone = null);
-            } catch (e) {
-              if (mounted) notice(context, errorText(e));
-            }
-          },
+          edit: editZone,
         );
       case Screen.zone:
         return ZoneEditor(
-          zone: zone,
+          zone: editingZone,
           close: pop,
           canShare: linked.isNotEmpty,
+          removed: (id) {
+            zones.removeWhere((z) => z['id'] == id);
+            pop();
+          },
           saved: (value) {
-            setState(() => zone = value);
+            zones.removeWhere((z) => z['id'] == value['id']);
+            zones.add(value);
+            zones.sort(
+              (a, b) =>
+                  a['name'].toLowerCase().compareTo(b['name'].toLowerCase()),
+            );
             pop();
           },
         );
@@ -939,7 +948,15 @@ class _Dashboard extends State<Dashboard> with WidgetsBindingObserver {
           event: {...selected!, ...?current},
           previewContacts: [...phones, ...linked],
           close: pop,
-          edit: () => open(Screen.zone),
+          edit: () {
+            final id = zoneData(current ?? selected!)?['id'];
+            final match = zones.where((z) => z['id'] == id).firstOrNull;
+            if (match == null) {
+              notice(context, 'This safe zone has been removed.');
+              return;
+            }
+            editZone(match);
+          },
           showCare: showCare,
           care: care,
         );
