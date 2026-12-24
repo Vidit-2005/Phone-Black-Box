@@ -236,7 +236,7 @@ class AdultPage extends StatelessWidget {
                 )
               else
                 Container(
-                  height: 156,
+                  height: 220,
                   color: mint,
                   alignment: Alignment.center,
                   child: const CustomPaint(
@@ -336,7 +336,12 @@ class _ZoneEditor extends State<ZoneEditor> {
     });
     try {
       final location = await bridge.invokeMapMethod('currentLocation');
-      if (mounted) setState(() => center = point(location));
+      if (mounted) {
+        setState(() {
+          center = point(location);
+          placeLabel = 'Current location';
+        });
+      }
     } catch (e) {
       error = errorText(e);
     } finally {
@@ -344,59 +349,33 @@ class _ZoneEditor extends State<ZoneEditor> {
     }
   }
 
-  Future<void> coordinatesDialog() async {
-    final lat = TextEditingController(text: center?.latitude.toString() ?? ''),
-        lon = TextEditingController(text: center?.longitude.toString() ?? '');
-    final result = await showDialog<LatLng>(
+  String? placeLabel;
+
+  Future<void> searchPlaces() async {
+    final result = await showDialog<Map>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Zone center'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: lat,
-              decoration: const InputDecoration(labelText: 'Latitude'),
-            ),
-            gap,
-            TextField(
-              controller: lon,
-              decoration: const InputDecoration(labelText: 'Longitude'),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          TextButton(
-            onPressed: () {
-              final x = double.tryParse(lat.text),
-                  y = double.tryParse(lon.text);
-              if (x == null ||
-                  y == null ||
-                  !x.isFinite ||
-                  !y.isFinite ||
-                  x.abs() > 90 ||
-                  y.abs() > 180) {
-                notice(context, 'Enter valid latitude and longitude.');
-                return;
-              }
-              Navigator.pop(ctx, LatLng(x, y));
-            },
-            child: const Text('Use center'),
-          ),
-        ],
-      ),
+      builder: (_) => const _PlaceSearch(),
     );
-    if (mounted && result != null) setState(() => center = result);
+    if (!mounted || result == null) return;
+    setState(() {
+      center = point(result);
+      placeLabel = result['label'] as String;
+      error = '';
+      if (name.text.trim().isEmpty) {
+        name.text = placeLabel!
+            .split(',')
+            .first
+            .characters
+            .take(120)
+            .toString();
+      }
+    });
   }
 
   Future<void> save() async {
     if (busy) return;
     if (center == null || name.text.trim().isEmpty) {
-      setState(() => error = 'Choose a center and enter a zone name.');
+      setState(() => error = 'Choose a location and enter a zone name.');
       return;
     }
     final data = {
@@ -431,27 +410,36 @@ class _ZoneEditor extends State<ZoneEditor> {
       intro(
         'Adult safety   /   Safe zone',
         'Set your safe zone',
-        'Choose a center and radius. Tap the map to move the pin.',
+        'Search for a place or tap the map to drop a pin.',
       ),
       box(
         pad: 0,
         child: Column(
           children: [
-            AreaMap(
-              center: center ?? const LatLng(20.59, 78.96),
-              radius: center == null ? null : radius,
-              choose: (p) => setState(() => center = p),
-              tag: center == null ? 'Choose a point' : 'Edit boundary',
-              height: 156,
-            ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: tile(
-                Icons.location_on_outlined,
-                'Zone center',
-                center == null ? 'Enter coordinates' : coordinates(center!),
-                tap: coordinatesDialog,
+                Icons.search,
+                'Search by place name',
+                placeLabel ??
+                    (center == null
+                        ? 'Place, landmark or address'
+                        : 'Saved location'),
+                tap: busy ? null : searchPlaces,
               ),
+            ),
+            AreaMap(
+              center: center ?? const LatLng(20.59, 78.96),
+              radius: center == null ? null : radius,
+              choose: busy
+                  ? null
+                  : (p) => setState(() {
+                      center = p;
+                      placeLabel = 'Pinned location';
+                      error = '';
+                    }),
+              tag: center == null ? 'Tap to place pin' : 'Tap to move pin',
+              height: 220,
             ),
           ],
         ),
@@ -790,4 +778,87 @@ class _MovingMapState extends State<MovingMap>
       ],
     );
   }
+}
+
+class _PlaceSearch extends StatefulWidget {
+  const _PlaceSearch();
+  @override
+  State<_PlaceSearch> createState() => _PlaceSearchState();
+}
+
+class _PlaceSearchState extends State<_PlaceSearch> {
+  String query = '';
+  bool loading = false;
+  String? message;
+  List<Map> matches = [];
+
+  Future<void> search() async {
+    if (loading || query.trim().isEmpty) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      loading = true;
+      matches = [];
+      message = null;
+    });
+    try {
+      final places = await bridge
+          .invokeListMethod<Map>('searchPlaces', query.trim())
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      matches = places ?? [];
+      if (matches.isEmpty) {
+        message = 'No matches. Try adding the city or drop a pin on the map.';
+      }
+    } catch (_) {
+      message = 'Search unavailable. Try again or drop a pin on the map.';
+    } finally {
+      if (mounted) setState(() => loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    title: const Text('Find a place'),
+    content: SizedBox(
+      width: 380,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            autofocus: true,
+            enabled: !loading,
+            decoration: const InputDecoration(
+              labelText: 'Place name or address',
+            ),
+            textInputAction: TextInputAction.search,
+            onChanged: (value) => setState(() {
+              query = value;
+              matches = [];
+              message = null;
+            }),
+            onSubmitted: (_) => search(),
+          ),
+          if (loading) const LinearProgressIndicator(),
+          if (message != null) Text(message!),
+          for (final place in matches)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(place['label'] as String),
+              onTap: () => Navigator.pop(context, place),
+            ),
+        ],
+      ),
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Back to map'),
+      ),
+      TextButton(
+        onPressed: loading || query.trim().isEmpty ? null : search,
+        child: const Text('Search'),
+      ),
+    ],
+  );
 }

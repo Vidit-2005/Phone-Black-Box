@@ -175,6 +175,26 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
                     "zone" -> result.success(Zone(this).definition())
+                    "searchPlaces" -> {
+                        val query = (call.arguments as String).trim()
+                        val context = applicationContext
+                        Thread {
+                            try {
+                                check(android.location.Geocoder.isPresent())
+                                @Suppress("DEPRECATION")
+                                val matches = android.location.Geocoder(context)
+                                    .getFromLocationName(query, 5).orEmpty()
+                                    .filter { it.hasLatitude() && it.hasLongitude() }
+                                    .map { address ->
+                                        mapOf("label" to (address.getAddressLine(0) ?: address.featureName ?: query),
+                                            "lat" to address.latitude, "lon" to address.longitude)
+                                    }
+                                runOnUiThread { result.success(matches) }
+                            } catch (e: Exception) {
+                                runOnUiThread { result.error("search", "Place search unavailable", null) }
+                            }
+                        }.start()
+                    }
                     "currentLocation" -> {
                         require(checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION)==PackageManager.PERMISSION_GRANTED) { "Enable precise location in Android settings first." }
                         com.google.android.gms.location.LocationServices.getFusedLocationProviderClient(this)
